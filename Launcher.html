@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>G-Launcher</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;}
+  html,body{margin:0;min-height:100%;background:#0c0c14;color:#fff;
+    font-family:'Press Start 2P', monospace, sans-serif; overflow-x:hidden;}
+  body{
+    background-image:
+      radial-gradient(circle at 20% 20%, rgba(255,255,255,0.04) 0 2px, transparent 3px),
+      radial-gradient(circle at 70% 60%, rgba(255,255,255,0.03) 0 2px, transparent 3px),
+      linear-gradient(#151527,#0a0a14);
+    background-size: 50px 50px, 70px 70px, cover;
+    min-height:100%;
+  }
+  header{padding:36px 20px 10px;text-align:center;}
+  h1{font-size:clamp(22px,5vw,36px);color:#8ecbff;text-shadow:4px 4px 0 #000;margin:0;letter-spacing:1px;}
+  .sub{font-size:10px;color:#8a8aa0;margin-top:10px;line-height:1.8;}
+  #controls-row{text-align:center;margin:26px 0 10px;padding:0 20px;}
+  .btn{font-family:inherit;font-size:11px;padding:12px 20px;background:#2a2a44;
+    border:2px solid #000;border-bottom:4px solid #050510;color:#fff;cursor:pointer;}
+  .btn:hover{background:#37375a;}
+  .btn:disabled{opacity:0.4;cursor:not-allowed;}
+  #picker-note{font-size:8px;color:#889;margin-top:12px;line-height:1.8;max-width:480px;margin-left:auto;margin-right:auto;}
+  #grid{max-width:900px;margin:20px auto;padding:0 20px 60px;
+    display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:18px;}
+  .game-card{background:rgba(255,255,255,0.04);border:3px solid #000;
+    border-bottom:6px solid #05050a; cursor:pointer; padding:20px 14px;
+    display:flex;flex-direction:column;align-items:center;gap:10px;
+    transition:transform 0.12s ease, background 0.12s ease;}
+  .game-card:hover{background:rgba(142,203,255,0.10); transform:translateY(-3px);}
+  .game-card:active{transform:translateY(1px); border-bottom-width:3px;}
+  .game-icon{font-size:36px;line-height:1;}
+  .game-title{font-size:12px;color:#fff;text-align:center;}
+  .game-sub{font-size:8px;color:#9a9ab0;text-align:center;line-height:1.6;}
+  #empty{max-width:520px;margin:40px auto;text-align:center;font-size:10px;
+    color:#c99; line-height:2; padding:0 20px; display:none;}
+  code{background:#000;padding:2px 6px;color:#8ecbff;}
+  footer{text-align:center;font-size:8px;color:#555;padding:20px;}
+</style>
+</head>
+<body>
+  <header>
+    <h1>G-LAUNCHER</h1>
+    <div class="sub">a simple local games launcher — no server, no install</div>
+  </header>
+
+  <div id="controls-row">
+    <button id="btn-choose-folder" class="btn">📂 Choose HTMLs Folder</button>
+    <div id="picker-note"></div>
+  </div>
+
+  <div id="grid"></div>
+  <div id="empty">
+    No games yet.<br><br>
+    Either choose a folder above (desktop Chrome/Edge), or add a
+    <code>HTMLs/manifest.js</code> file next to this launcher listing your games.
+  </div>
+  <footer>click a game to launch it</footer>
+
+<script src="HTMLs/manifest.js"></script>
+<script>
+  const grid = document.getElementById('grid');
+  const empty = document.getElementById('empty');
+  const games = new Map(); // key -> {title, subtitle, icon, launch}
+
+  function renderGrid(){
+    grid.innerHTML = '';
+    if(games.size === 0){ empty.style.display = 'block'; return; }
+    empty.style.display = 'none';
+    for(const [key, g] of games){
+      const card = document.createElement('div');
+      card.className = 'game-card';
+      card.innerHTML =
+        '<div class="game-icon">' + (g.icon || g.title.charAt(0).toUpperCase()) + '</div>' +
+        '<div class="game-title">' + g.title + '</div>' +
+        '<div class="game-sub">' + (g.subtitle || '') + '</div>';
+      card.addEventListener('click', g.launch);
+      grid.appendChild(card);
+    }
+  }
+
+  // 1) Baseline list from HTMLs/manifest.js — works everywhere, including mobile.
+  //    (Safe if that file doesn't exist: window.GAMES just stays undefined.)
+  (window.GAMES || []).forEach(function(g){
+    games.set('manifest:' + g.folder, {
+      title: g.title, subtitle: g.subtitle, icon: g.icon,
+      launch: function(){ window.location.href = 'HTMLs/' + g.folder + '/index.html'; }
+    });
+  });
+  renderGrid();
+
+  // 2) Optional: pick a folder directly. Desktop Chrome/Edge only — this
+  //    browser API does not exist on any mobile browser.
+  const btn = document.getElementById('btn-choose-folder');
+  const note = document.getElementById('picker-note');
+
+  if(!('showDirectoryPicker' in window)){
+    btn.disabled = true;
+    note.textContent = "Folder picking isn't available in this browser " +
+      "(it's a desktop Chrome/Edge-only feature, not supported on mobile). " +
+      "The list above still works normally.";
+  } else {
+    btn.addEventListener('click', async function(){
+      try{
+        const dirHandle = await window.showDirectoryPicker();
+        note.textContent = 'Scanning "' + dirHandle.name + '"...';
+        let found = 0;
+        for await (const [name, handle] of dirHandle.entries()){
+          if(handle.kind !== 'directory') continue;
+          let fileHandle;
+          try{ fileHandle = await handle.getFileHandle('index.html'); }
+          catch(e){ continue; } // no index.html in this subfolder, skip it
+          found++;
+          games.set('picked:' + name, {
+            title: name, subtitle: 'from ' + dirHandle.name, icon: '🎮',
+            launch: async function(){
+              const file = await fileHandle.getFile();
+              const url = URL.createObjectURL(file);
+              window.open(url, '_blank');
+            }
+          });
+        }
+        note.textContent = found > 0
+          ? ('Found ' + found + ' game(s) in "' + dirHandle.name + '".')
+          : ('No subfolders with an index.html were found in "' + dirHandle.name + '".');
+        renderGrid();
+      }catch(e){
+        if(e.name !== 'AbortError'){
+          note.textContent = 'Could not read that folder: ' + e.message;
+        }
+      }
+    });
+  }
+</script>
+</body>
+</html>
